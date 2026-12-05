@@ -19,6 +19,7 @@ package com.badlogic.gdx.ai.fma;
 import com.badlogic.gdx.math.Vector;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.BooleanArray;
+import com.badlogic.gdx.utils.IdentityMap;
 import com.badlogic.gdx.utils.GdxRuntimeException;
 
 /** {@code SoftRoleSlotAssignmentStrategy} is a concrete implementation of {@link BoundedSlotAssignmentStrategy} that supports soft
@@ -50,6 +51,11 @@ public class SoftRoleSlotAssignmentStrategy<T extends Vector<T>> extends Bounded
 
 	private BooleanArray filledSlots;
 
+	/** Stable processing order for members that have equal assignment ease. */
+	private final IdentityMap<FormationMember<T>, Integer> memberOrders = new IdentityMap<FormationMember<T>, Integer>();
+
+	private int nextMemberOrder;
+
 	/** Creates a {@code SoftRoleSlotAssignmentStrategy} with the given slot cost provider and no cost threshold.
 	 * @param slotCostProvider the slot cost provider */
 	public SoftRoleSlotAssignmentStrategy (SlotCostProvider<T> slotCostProvider) {
@@ -67,6 +73,29 @@ public class SoftRoleSlotAssignmentStrategy<T extends Vector<T>> extends Bounded
 	}
 
 	@Override
+	public void removeSlotAssignment (Array<SlotAssignment<T>> assignments, int index) {
+		// Release the stable ordering state belonging to the member that is leaving.
+		// The fill bitmap is rebuilt by the next update, but clearing it here prevents
+		// a stale assignment pass from observing state left by the removed member.
+		if (index >= 0 && index < assignments.size) {
+			memberOrders.remove(assignments.get(index).member);
+		}
+		filledSlots.clear();
+		super.removeSlotAssignment(assignments, index);
+	}
+
+	/**
+	 * Clears all cached stable ordering and slot-fill state. The next call to
+	 * {@link #updateSlotAssignments(Array)} rebuilds the assignment from the current
+	 * members and scores.
+	 */
+	public void invalidateAssignmentOrder () {
+		memberOrders.clear();
+		nextMemberOrder = 0;
+		filledSlots.clear();
+	}
+
+	@Override
 	public void updateSlotAssignments (Array<SlotAssignment<T>> assignments) {
 
 		// Holds a list of member and slot data for each member.
@@ -78,7 +107,8 @@ public class SoftRoleSlotAssignmentStrategy<T extends Vector<T>> extends Bounded
 			SlotAssignment<T> assignment = assignments.get(i);
 
 			// Create a new member datum, and fill it
-			MemberAndSlots<T> datum = new MemberAndSlots<T>(assignment.member);
+			int memberOrder = stableMemberOrder(assignment.member);
+			MemberAndSlots<T> datum = new MemberAndSlots<T>(assignment.member, memberOrder);
 
 			// Add each valid slot to it
 			for (int j = 0; j < numberOfAssignments; j++) {
@@ -92,7 +122,7 @@ public class SoftRoleSlotAssignmentStrategy<T extends Vector<T>> extends Bounded
 				SlotAssignment<T> slot = assignments.get(j);
 
 				// Store the slot information
-				CostAndSlot<T> slotDatum = new CostAndSlot<T>(cost, slot.slotNumber);
+				CostAndSlot<T> slotDatum = new CostAndSlot<T>(cost, slot.slotNumber, assignment.slotNumber);
 				datum.costAndSlots.add(slotDatum);
 
 				// Add it to the member's ease of assignment
@@ -146,35 +176,60 @@ public class SoftRoleSlotAssignmentStrategy<T extends Vector<T>> extends Bounded
 
 	}
 
+	private int stableMemberOrder (FormationMember<T> member) {
+		Integer order = memberOrders.get(member);
+		if (order == null) {
+			order = nextMemberOrder++;
+			memberOrders.put(member, order);
+		}
+		return order;
+	}
+
 	static class CostAndSlot<T extends Vector<T>> implements Comparable<CostAndSlot<T>> {
 		float cost;
 		int slotNumber;
+		int currentSlotNumber;
 
-		public CostAndSlot (float cost, int slotNumber) {
+		public CostAndSlot (float cost, int slotNumber, int currentSlotNumber) {
 			this.cost = cost;
 			this.slotNumber = slotNumber;
+			this.currentSlotNumber = currentSlotNumber;
 		}
 
 		@Override
 		public int compareTo (CostAndSlot<T> other) {
-			return cost < other.cost ? -1 : (cost > other.cost ? 1 : 0);
+			int result = Float.compare(cost, other.cost);
+			if (result != 0) return result;
+
+			// Keep an already occupied slot when two candidate scores are exactly equal.
+			if (slotNumber == currentSlotNumber && other.slotNumber != currentSlotNumber) return -1;
+			if (other.slotNumber == currentSlotNumber && slotNumber != currentSlotNumber) return 1;
+
+			return Integer.compare(slotNumber, other.slotNumber);
 		}
 	}
 
 	static class MemberAndSlots<T extends Vector<T>> implements Comparable<MemberAndSlots<T>> {
 		FormationMember<T> member;
 		float assignmentEase;
+		int stableOrder;
 		Array<CostAndSlot<T>> costAndSlots;
 
-		public MemberAndSlots (FormationMember<T> member) {
+		public MemberAndSlots (FormationMember<T> member, int stableOrder) {
 			this.member = member;
 			this.assignmentEase = 0f;
+			this.stableOrder = stableOrder;
 			this.costAndSlots = new Array<CostAndSlot<T>>();
 		}
 
 		@Override
 		public int compareTo (MemberAndSlots<T> other) {
-			return assignmentEase < other.assignmentEase ? -1 : (assignmentEase > other.assignmentEase ? 1 : 0);
+			int result = Float.compare(assignmentEase, other.assignmentEase);
+			if (result != 0) return result;
+
+			// A stable member order makes repeated reordering deterministic even after
+			// slot objects have had their member references exchanged.
+			return Integer.compare(stableOrder, other.stableOrder);
 		}
 	}
 

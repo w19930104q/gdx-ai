@@ -209,6 +209,13 @@ public class Formation<T extends Vector<T>> {
 			// slotAssignments.removeIndex(slot);
 			slotAssignmentStrategy.removeSlotAssignment(slotAssignments, slot);
 
+			// The previous drift/adjustment belongs to the old membership set. Clear it
+			// before rebuilding assignments so a failed or deferred recalculation cannot
+			// leave the released member's adjustment active.
+			driftOffset.getPosition().setZero();
+			driftOffset.setOrientation(0f);
+			if (motionModerator != null) motionModerator.invalidateAdjustment();
+
 			// Update the assignments
 			updateSlotAssignments();
 		}

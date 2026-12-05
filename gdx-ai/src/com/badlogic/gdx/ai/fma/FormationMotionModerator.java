@@ -35,6 +35,15 @@ public abstract class FormationMotionModerator<T extends Vector<T>> {
 	 * @param anchor the anchor point */
 	public abstract void updateAnchorPoint (Location<T> anchor);
 
+	/**
+	 * Invalidates any moderation state derived from the current membership. This is called
+	 * after a member is released and before the formation drift offset is recalculated.
+	 * The default implementation has no cached state; moderators with their own adjustment
+	 * history can override it.
+	 */
+	public void invalidateAdjustment () {
+	}
+
 	/** Calculates the drift offset when members are in the given set of slots for the specified pattern.
 	 * @param centerOfMass the output location set to the calculated drift offset
 	 * @param slotAssignments the set of slots
@@ -47,6 +56,14 @@ public abstract class FormationMotionModerator<T extends Vector<T>> {
 		centerOfMass.getPosition().setZero();
 		float centerOfMassOrientation = 0;
 
+		// A formation with no members has no slot contribution. Reset the adjustment instead
+		// of dividing by zero and leaving NaN in the cached drift location.
+		float numberOfAssignments = slotAssignments.size;
+		if (numberOfAssignments == 0f) {
+			centerOfMass.setOrientation(centerOfMassOrientation);
+			return centerOfMass;
+		}
+
 		// Make sure tempLocation is instantiated
 		if (tempLocation == null) tempLocation = centerOfMass.newLocation();
 
@@ -54,7 +71,6 @@ public abstract class FormationMotionModerator<T extends Vector<T>> {
 		T tempLocationPos = tempLocation.getPosition();
 
 		// Go through each assignment and add its contribution to the center
-		float numberOfAssignments = slotAssignments.size;
 		for (int i = 0; i < numberOfAssignments; i++) {
 			pattern.calculateSlotLocation(tempLocation, slotAssignments.get(i).slotNumber);
 			centerOfMassPos.add(tempLocationPos);
