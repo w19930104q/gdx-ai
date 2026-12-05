@@ -47,6 +47,10 @@ public class MessageDispatcher implements Telegraph {
 
 	private boolean debugEnabled;
 
+	private DelayedMessageTargetValidator delayedMessageTargetValidator;
+
+	private long telegramSequence;
+
 	/** Creates a {@code MessageDispatcher} */
 	public MessageDispatcher () {
 		this(POOL_GLOBAL);
@@ -59,6 +63,7 @@ public class MessageDispatcher implements Telegraph {
 		this.queue = new PriorityQueue<Telegram>();
 		this.msgListeners = new IntMap<Array<Telegraph>>();
 		this.msgProviders = new IntMap<Array<TelegramProvider>>();
+		this.telegramSequence = 0;
 	}
 
 	/** Returns true if debug mode is on; false otherwise. */
@@ -69,6 +74,19 @@ public class MessageDispatcher implements Telegraph {
 	/** Sets debug mode on/off. */
 	public void setDebugEnabled (boolean debugEnabled) {
 		this.debugEnabled = debugEnabled;
+	}
+
+	/** Returns the validator used to re-confirm the target of expired delayed telegrams, or {@code null} if none is set. */
+	public DelayedMessageTargetValidator getDelayedMessageTargetValidator () {
+		return delayedMessageTargetValidator;
+	}
+
+	/** Sets the validator used to re-confirm the target of delayed telegrams when they expire, right before being dispatched. If
+	 * the target is no longer valid the telegram is dropped instead of being dispatched. The validator is only consulted for
+	 * delayed telegrams having an explicit receiver; immediate telegrams and broadcast telegrams are dispatched as usual.
+	 * @param delayedMessageTargetValidator the validator to set, or {@code null} to disable target re-validation */
+	public void setDelayedMessageTargetValidator (DelayedMessageTargetValidator delayedMessageTargetValidator) {
+		this.delayedMessageTargetValidator = delayedMessageTargetValidator;
 	}
 
 	/** Registers a listener for the specified message code. Messages without an explicit receiver are broadcasted to all its
@@ -504,6 +522,9 @@ public class MessageDispatcher implements Telegraph {
 			// Set the timestamp for the delayed telegram
 			telegram.setTimestamp(currentTime + delay);
 
+			// Assign the sequence number used to break timestamp ties in FIFO order
+			telegram.sequenceNumber = telegramSequence++;
+
 			// Put the telegram in the queue
 			boolean added = queue.add(telegram);
 
@@ -544,6 +565,32 @@ public class MessageDispatcher implements Telegraph {
 			// Exit loop if the telegram is in the future
 			if (telegram.getTimestamp() > currentTime) break;
 
+			// Remove it from the queue
+			queue.poll();
+
+			// Re-confirm the target of the expired delayed telegram, if needed.
+			// Notice that this only applies to telegrams with an explicit receiver;
+			// broadcast telegrams are dispatched as usual.
+			if (telegram.receiver != null && delayedMessageTargetValidator != null) {
+				if (delayedMessageTargetValidator.isTargetValid(telegram)) {
+					if (debugEnabled) {
+						GdxAI.getLogger().info(LOG_TAG, "Target of queued telegram confirmed: Sent to " + telegram.receiver
+							+ ". Message code is " + telegram.message);
+					}
+					delayedMessageTargetValidator.onTargetConfirmed(telegram);
+				} else {
+					if (debugEnabled) {
+						GdxAI.getLogger().info(LOG_TAG, "Target of queued telegram invalidated, telegram dropped: Target was "
+							+ telegram.receiver + ". Message code is " + telegram.message);
+					}
+					delayedMessageTargetValidator.onTargetInvalidated(telegram);
+
+					// Release the telegram to the pool without dispatching it
+					pool.free(telegram);
+					continue;
+				}
+			}
+
 			if (debugEnabled) {
 				GdxAI.getLogger().info(LOG_TAG,
 					"Queued telegram ready for dispatch: Sent to " + telegram.receiver + ". Message code is " + telegram.message);
@@ -551,9 +598,6 @@ public class MessageDispatcher implements Telegraph {
 
 			// Send the telegram to the recipient
 			discharge(telegram);
-
-			// Remove it from the queue
-			queue.poll();
 		}
 
 	}

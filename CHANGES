@@ -1,5 +1,7 @@
 [1.8.3-SNAPSHOT]
 - Updated to libgdx 1.11.0
+- API Addition: MessageDispatcher can re-confirm the target of an expired delayed telegram right before dispatching it, see DelayedMessageTargetValidator. Both outcomes (target confirmed/invalidated) are observable. Immediate and broadcast telegrams are dispatched as usual.
+- Fix: delayed telegrams expiring at the same time are now dispatched in FIFO order instead of arbitrarily.
 
 [1.8.2]
 - Updated to libgdx 1.9.8

@@ -48,6 +48,10 @@ public class Telegram implements Comparable<Telegram>, Poolable {
 	 * stamped with the time the message should be dispatched. */
 	private float timestamp;
 
+	/** A monotonically increasing number assigned by the {@link MessageDispatcher} when this telegram is added to the queue. It
+	 * is used to break timestamp ties so that delayed telegrams expiring at the same time are dispatched in FIFO order. */
+	long sequenceNumber;
+
 	/** Any additional information that may accompany the message */
 	public Object extraInfo;
 
@@ -73,12 +77,14 @@ public class Telegram implements Comparable<Telegram>, Poolable {
 		this.returnReceiptStatus = RETURN_RECEIPT_UNNEEDED;
 		this.extraInfo = null;
 		this.timestamp = 0;
+		this.sequenceNumber = 0;
 	}
 
 	@Override
 	public int compareTo (Telegram other) {
 		if (this.equals(other)) return 0;
-		return (this.timestamp - other.timestamp < 0) ? -1 : 1;
+		if (this.timestamp != other.timestamp) return (this.timestamp < other.timestamp) ? -1 : 1;
+		return (this.sequenceNumber < other.sequenceNumber) ? -1 : 1;
 	}
 
 	@Override
