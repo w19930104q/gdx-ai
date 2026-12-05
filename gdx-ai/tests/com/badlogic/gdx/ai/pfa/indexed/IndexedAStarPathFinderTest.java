@@ -165,6 +165,57 @@ public class IndexedAStarPathFinderTest {
 	}
 
 	@Test
+	public void searchNodePath_WhenPathsHaveEqualCost_ExpectedStablePath () {
+		TestNode start = new TestNode(0);
+		TestNode lowerIndexedMiddle = new TestNode(1);
+		TestNode higherIndexedMiddle = new TestNode(2);
+		TestNode end = new TestNode(3);
+
+		start.connections.add(new DefaultConnection<TestNode>(start, higherIndexedMiddle));
+		start.connections.add(new DefaultConnection<TestNode>(start, lowerIndexedMiddle));
+		lowerIndexedMiddle.connections.add(new DefaultConnection<TestNode>(lowerIndexedMiddle, end));
+		higherIndexedMiddle.connections.add(new DefaultConnection<TestNode>(higherIndexedMiddle, end));
+
+		TestGraph graph = new TestGraph(start, lowerIndexedMiddle, higherIndexedMiddle, end);
+
+		for (int i = 0; i < 2; i++) {
+			IndexedAStarPathFinder<TestNode> pathFinder = new IndexedAStarPathFinder<>(graph, true);
+			DefaultGraphPath<TestNode> path = new DefaultGraphPath<>();
+
+			boolean found = pathFinder.searchNodePath(start, end, new ZeroHeuristic<TestNode>(), path);
+
+			Assert.assertTrue("Unexpected search result", found);
+			Assert.assertArrayEquals(new TestNode[] {start, lowerIndexedMiddle, end}, path.nodes.toArray());
+			Assert.assertEquals(4, pathFinder.metrics.openListAdditions);
+			Assert.assertEquals(2, pathFinder.metrics.openListPeak);
+		}
+	}
+
+	@Test
+	public void searchNodePath_WhenOpenNodeGetsShorterPath_ExpectedSearchToContinueWithStablePath () {
+		TestNode start = new TestNode(0);
+		TestNode lowerIndexedMiddle = new TestNode(1);
+		TestNode higherIndexedMiddle = new TestNode(2);
+		TestNode end = new TestNode(3);
+
+		start.connections.add(new DefaultConnection<TestNode>(start, lowerIndexedMiddle));
+		start.connections.add(new DefaultConnection<TestNode>(start, higherIndexedMiddle));
+		lowerIndexedMiddle.connections.add(new TestConnection<TestNode>(lowerIndexedMiddle, end, 2f));
+		higherIndexedMiddle.connections.add(new DefaultConnection<TestNode>(higherIndexedMiddle, end));
+
+		TestGraph graph = new TestGraph(start, lowerIndexedMiddle, higherIndexedMiddle, end);
+		IndexedAStarPathFinder<TestNode> pathFinder = new IndexedAStarPathFinder<>(graph, true);
+		DefaultGraphPath<TestNode> path = new DefaultGraphPath<>();
+
+		boolean found = pathFinder.searchNodePath(start, end, new ZeroHeuristic<TestNode>(), path);
+
+		Assert.assertTrue("Unexpected search result", found);
+		Assert.assertArrayEquals(new TestNode[] {start, higherIndexedMiddle, end}, path.nodes.toArray());
+		Assert.assertEquals(5, pathFinder.metrics.openListAdditions);
+		Assert.assertEquals(2, pathFinder.metrics.openListPeak);
+	}
+
+	@Test
 	public void searchNodePath_WhenGraphIsUpdatingOnTheFly_ExpectedFailToFindEndByReference() {
 		// @off - disable libgdx formatter
 		final String graphDrawing = 
@@ -330,6 +381,59 @@ public class IndexedAStarPathFinderTest {
 			return "IndexedNodeFake [index=" + index + ", x=" + x + ", y=" + y + ", connections=" + connections + "]";
 		}
 
+	}
+
+	private static class TestNode {
+		final int index;
+		final Array<Connection<TestNode>> connections = new Array<>();
+
+		TestNode (int index) {
+			this.index = index;
+		}
+	}
+
+	private static class TestConnection<N> extends DefaultConnection<N> {
+		final float cost;
+
+		TestConnection (N fromNode, N toNode, float cost) {
+			super(fromNode, toNode);
+			this.cost = cost;
+		}
+
+		@Override
+		public float getCost () {
+			return cost;
+		}
+	}
+
+	private static class TestGraph implements IndexedGraph<TestNode> {
+		final TestNode[] nodes;
+
+		TestGraph (TestNode... nodes) {
+			this.nodes = nodes;
+		}
+
+		@Override
+		public int getIndex (TestNode node) {
+			return node.index;
+		}
+
+		@Override
+		public Array<Connection<TestNode>> getConnections (TestNode fromNode) {
+			return fromNode.connections;
+		}
+
+		@Override
+		public int getNodeCount () {
+			return nodes.length;
+		}
+	}
+
+	private static class ZeroHeuristic<N> implements Heuristic<N> {
+		@Override
+		public float estimate (N node, N endNode) {
+			return 0;
+		}
 	}
 
 	private static class MyNodeWithEquals extends MyNode {

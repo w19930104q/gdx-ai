@@ -23,7 +23,6 @@ import com.badlogic.gdx.ai.pfa.PathFinder;
 import com.badlogic.gdx.ai.pfa.PathFinderQueue;
 import com.badlogic.gdx.ai.pfa.PathFinderRequest;
 import com.badlogic.gdx.utils.Array;
-import com.badlogic.gdx.utils.BinaryHeap;
 import com.badlogic.gdx.utils.TimeUtils;
 
 /** A fully implemented {@link PathFinder} that can perform both interruptible and non-interruptible pathfinding.
@@ -41,8 +40,8 @@ import com.badlogic.gdx.utils.TimeUtils;
  * means that the close list is no longer needed. To know whether a node is open or closed, we use the {@link NodeRecord#category
  * category} of the node record. This makes the search step very fast indeed (in fact, there is no search, and we can go straight
  * to the information we need). Unfortunately, we can't get rid of the open list because we still need to be able to retrieve the
- * element with the lowest cost. However, we use a {@link BinaryHeap} for the open list in order to keep performance as high as
- * possible.
+ * element with the lowest cost. However, we use a binary heap for the open list in order to keep performance as high as
+ * possible. When estimated total costs are equal, the heap consistently uses the indexed node number as a tie-breaker.
  * <p>
  * This class defaults to comparing {@code N} nodes by reference equality, but you can customize this behavior by
  * passing a {@link StopCondition} to the constructor, such as a {@link EqualsMethodStopCondition} to use the equals()
@@ -56,7 +55,7 @@ import com.badlogic.gdx.utils.TimeUtils;
 public class IndexedAStarPathFinder<N> implements PathFinder<N> {
 	IndexedGraph<N> graph;
 	NodeRecord<N>[] nodeRecords;
-	BinaryHeap<NodeRecord<N>> openList;
+	StableBinaryHeap<NodeRecord<N>> openList;
 	NodeRecord<N> current;
 	/**
 	 * A {@link StopCondition} with the same node type as this IndexedAStarPathFinder;
@@ -87,7 +86,7 @@ public class IndexedAStarPathFinder<N> implements PathFinder<N> {
 	public IndexedAStarPathFinder (IndexedGraph<N> graph, boolean calculateMetrics, StopCondition<N> stopCondition) {
 		this.graph = graph;
 		this.nodeRecords = (NodeRecord<N>[])new NodeRecord[graph.getNodeCount()];
-		this.openList = new BinaryHeap<>();
+		this.openList = new StableBinaryHeap<>();
 		this.stopCondition = stopCondition;
 		if (calculateMetrics) this.metrics = new Metrics();
 	}
@@ -285,7 +284,8 @@ public class IndexedAStarPathFinder<N> implements PathFinder<N> {
 	}
 
 	protected void addToOpenList (NodeRecord<N> nodeRecord, float estimatedTotalCost) {
-		openList.add(nodeRecord, estimatedTotalCost);
+		nodeRecord.estimatedTotalCost = estimatedTotalCost;
+		openList.add(nodeRecord);
 		nodeRecord.category = OPEN;
 		if (metrics != null) {
 			metrics.openListAdditions++;
@@ -305,6 +305,7 @@ public class IndexedAStarPathFinder<N> implements PathFinder<N> {
 		}
 		nr = nodeRecords[index] = new NodeRecord<N>();
 		nr.node = node;
+		nr.nodeIndex = index;
 		nr.searchId = searchId;
 		return nr;
 	}
@@ -314,7 +315,7 @@ public class IndexedAStarPathFinder<N> implements PathFinder<N> {
 	 * @param <N> Type of node
 	 * 
 	 * @author davebaol */
-	static class NodeRecord<N> extends BinaryHeap.Node {
+	static class NodeRecord<N> extends StableBinaryHeap.Node {
 		/** The reference to the node. */
 		N node;
 
@@ -324,20 +325,31 @@ public class IndexedAStarPathFinder<N> implements PathFinder<N> {
 		/** The actual cost from the start node. */
 		float costSoFar;
 
+		/** The estimated total cost. */
+		float estimatedTotalCost;
+
+		/** The stable index of {@link #node}. */
+		int nodeIndex;
+
 		/** The node category: {@link #UNVISITED}, {@link #OPEN} or {@link #CLOSED}. */
 		int category;
 
 		/** ID of the current search. */
 		int searchId;
 
-		/** Creates a {@code NodeRecord}. */
-		public NodeRecord () {
-			super(0);
-		}
-
 		/** Returns the estimated total cost. */
 		public float getEstimatedTotalCost () {
-			return getValue();
+			return estimatedTotalCost;
+		}
+
+		@Override
+		protected float getValue () {
+			return estimatedTotalCost;
+		}
+
+		@Override
+		protected int getStableOrder () {
+			return nodeIndex;
 		}
 	}
 
